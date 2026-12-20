@@ -31,4 +31,9 @@ Before publishing a refresh, confirm:
 6. only one canonical snapshot and one consolidated rendered-image inventory remain;
 7. the remote branch equals the reviewed local commit.
 
-Green tests do not prove that the source document was unchanged; they prove the local artifact is structurally and cryptographically self-consistent. Treat source drift, browser coverage, and binary materialization as separate evidence questions.
+Passing `npm test` shows that the writer and verifier behave as expected on
+the synthetic fixtures. Passing `npm run validate` checks a selected local
+snapshot's manifest structure, required files, and recorded file digests.
+The sparse manuscript receipt checks the two retained inventories and their
+aggregate counts. Source freshness, browser coverage, and binary
+materialization require separate evidence.
