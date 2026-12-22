@@ -8,6 +8,7 @@ This directory documents the public, read-only Math4Wisdom archive and the workf
 - [Architecture](ARCHITECTURE.md) — canonical snapshot, rendered-image inventory, and ownership of each artifact.
 - [Reproducing the archive](REPRODUCING.md) — safe MCP setup and a complete extraction run.
 - [Image inventory](IMAGE_INVENTORY.md) — rendering coverage, pruning rules, deduplication, and binary-image limitations.
+- [Interface guide](api/README.md) — commands, internal TypeScript interfaces, and local artifact handoffs.
 - [Validation](VALIDATION.md) — authoritative checks and what each check proves.
 - [Security and privacy](SECURITY.md) — token handling, read-only scope, and prohibited access.
 - [Rendered coverage receipt](IMAGE_COVERAGE.md) — retained page/occurrence counts.
