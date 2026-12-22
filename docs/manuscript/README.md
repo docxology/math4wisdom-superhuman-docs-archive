@@ -23,9 +23,24 @@ uv run --no-sync python scripts/pipeline/stage_04_validate.py \
   --project working/math4wisdom-superhuman-docs-archive
 ```
 
-For a sparse worktree, retain `docs/manuscript/`, `scripts/stage-manuscript-evidence.mjs`
-and the two evidence JSON files above. Staging checks the public record digests
-and aggregate consistency before creating a CSV for Template validation. The
-reader files are under `output/pdf/` and `output/web/`, with checks in
-`output/reports/` inside the worktree. The [validation guide](../VALIDATION.md)
-covers native fixture checks and full local snapshot verification.
+## Staging the evidence CSV
+
+For a sparse worktree, retain `docs/manuscript/`, the
+[staging script](../../scripts/stage-manuscript-evidence.mjs), and the two
+evidence JSON files linked above. Staging checks those exact local
+records and their aggregate consistency before creating
+`output/data/retained-archive-counts.csv` under the project root. The file
+starts with `metric,value` and contains the snapshot totals, manifest
+file count, completed and failed page route counts, and rendered-image
+instance and asset counts. Standard output prints the metric rows
+without the CSV header.
+
+The script creates that CSV exclusively. A second run with the CSV
+already present stops with `EEXIST`. Use a fresh worktree for a new
+qualification, or move the existing CSV to retained evidence before
+restaging in the same scratch worktree.
+
+The Template reader files are under `output/pdf/` and `output/web/`,
+with checks in `output/reports/` inside the worktree. The
+[validation guide](../VALIDATION.md) covers native fixture checks and
+full local snapshot verification.
