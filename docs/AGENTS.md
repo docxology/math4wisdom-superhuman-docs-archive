@@ -4,6 +4,7 @@
   before describing a count. The structured snapshot records text and tables.
   The [image inventory guide](IMAGE_INVENTORY.md) explains rendered-page
   coverage and the distinction between occurrences and unique assets.
+- Check [the interface guide](api/README.md) when changing commands or archive module interfaces.
 - Describe local verification through the [validation guide](VALIDATION.md).
   Use the [technical manuscript](manuscript/README.md) for the offline reader
   build from the pinned aggregate records.
