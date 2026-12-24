@@ -26,9 +26,11 @@ snapshot/
 
 - source URL, internal document ID, capture timestamp, and official MCP endpoint;
 - the discovered tool names used for the capture;
-- page hierarchy, table inventories, media records, and aggregate counts;
+- page hierarchy, table inventories, media records, skipped media records, and aggregate counts;
 - a SHA-256 digest and byte size for every archive file written before the manifest.
 
 Media file names are SHA-256 hashes. Multiple document references to identical bytes use one file and retain their source URLs in the raw MCP transcript. Image magic bytes are checked when the content type makes a conflicting claim.
+
+Asset downloads are HTTPS-only and are refused before any request when the host is loopback, private, link-local, or otherwise non-public, checked for literal addresses and after DNS resolution. Each unique source URL is fetched at most once per run, redirects are refused, a stalled download is aborted after `MATH4WISDOM_ASSET_TIMEOUT_MS` (default 30000 ms), and the 100 MiB limit is enforced while the response streams. Candidates refused by this boundary are recorded with their reason in `inventory.skippedAssets` instead of being silently dropped.
 
 `npm run validate` checks the required page and table files, unique page and table IDs, page parents, media digests, and each listed file digest. The current validator does not separately compare recorded byte counts or enumerate extra unlisted files. It reports failed checks without repairing the snapshot.
