@@ -17,7 +17,7 @@ const tools: ToolDefinition[] = [
   { name: "table_rows_read", description: "Read table rows", inputSchema: { type: "object", properties: { uri: {}, rowLimit: {}, rowOffset: {} }, required: ["uri"] }, annotations: { readOnlyHint: true } },
 ];
 
-function fixtureClient(): McpClient {
+function fixtureClient(options: { metadata?: unknown; content?: string } = {}): McpClient {
   return {
     listTools: async () => tools,
     callTool: async (name, args) => {
@@ -30,13 +30,13 @@ function fixtureClient(): McpClient {
           },
         };
       }
-      if (name === "page_describe") return { structuredContent: { coverPhoto: "https://assets.example.test/cover.png" } };
+      if (name === "page_describe") return { structuredContent: options.metadata ?? { coverPhoto: "https://assets.example.test/cover.png" } };
       if (name === "content_read") {
         const offset = args.markdownBlockOffset;
         return {
           structuredContent: offset === 0
             ? {
-                content: "# Introduction\n\nA formal capture.\n\n![diagram](https://assets.example.test/diagram.png)",
+                content: options.content ?? "# Introduction\n\nA formal capture.\n\n![diagram](https://assets.example.test/diagram.png)",
                 tables: [{ name: "Terms", tableUri: "tables/table-1", sourceTableUri: "tables/table-1" }],
               }
             : { content: "", tables: [] },
@@ -58,6 +58,8 @@ function fixtureClient(): McpClient {
   };
 }
 
+const publicResolver = async () => ["93.184.216.34"];
+
 test("creates a validated snapshot from read-only MCP responses", async () => {
   const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
   const originalFetch = globalThis.fetch;
@@ -68,7 +70,7 @@ test("creates a validated snapshot from read-only MCP responses", async () => {
     return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, suffix]), { headers: { "content-type": "image/png" } });
   };
   try {
-    const result = await archive({ cwd: root, client: fixtureClient(), now: new Date("2026-07-28T15:20:00.000Z") });
+    const result = await archive({ cwd: root, client: fixtureClient(), now: new Date("2026-07-28T15:20:00.000Z"), download: { resolveHost: publicResolver } });
     assert.deepEqual({ pages: result.pages, tables: result.tables, assets: result.assets }, { pages: 1, tables: 1, assets: 2 });
     await validateExistingSnapshot(result.snapshot);
     const manifest = JSON.parse(await readFile(join(result.snapshot, "manifest.json"), "utf8"));
@@ -76,6 +78,69 @@ test("creates a validated snapshot from read-only MCP responses", async () => {
     assert.equal(manifest.inventory.assets.length, 2);
     assert.ok(manifest.inventory.assets.every((asset: { mimeType: string }) => asset.mimeType === "image/png"));
     assert.match(await readFile(join(result.snapshot, "tables/terms-table-1/rows.csv"), "utf8"), /Free energy principle/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses non-HTTPS and loopback asset candidates without fetching them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
+  const originalFetch = globalThis.fetch;
+  const fetched: string[] = [];
+  globalThis.fetch = async (input) => {
+    fetched.push(String(input));
+    throw new Error("unexpected network request");
+  };
+  try {
+    const client = fixtureClient({
+      metadata: {
+        coverPhoto: { type: "image", imageUrl: "http://127.0.0.1:7777/internal-secret" },
+        logo: { type: "image", imageUrl: "https://127.0.0.1/secret.png" },
+      },
+      content: "# Introduction\n\nA formal capture.",
+    });
+    const result = await archive({
+      cwd: root,
+      client,
+      now: new Date("2026-07-28T15:22:00.000Z"),
+      download: { resolveHost: publicResolver },
+    });
+    assert.deepEqual(fetched, []);
+    assert.equal(result.assets, 0);
+    const manifest = JSON.parse(await readFile(join(result.snapshot, "manifest.json"), "utf8"));
+    assert.deepEqual(
+      manifest.inventory.skippedAssets.map((asset: { source: string }) => asset.source),
+      ["http://127.0.0.1:7777/internal-secret", "https://127.0.0.1/secret.png"],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("downloads each unique asset source URL only once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
+  const originalFetch = globalThis.fetch;
+  const fetched: string[] = [];
+  globalThis.fetch = async (input) => {
+    fetched.push(String(input));
+    return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 3]), { headers: { "content-type": "image/png" } });
+  };
+  try {
+    const shared = "https://assets.example.test/cover.png";
+    const client = fixtureClient({
+      metadata: { coverPhoto: shared },
+      content: `# Introduction\n\nA formal capture.\n\n![diagram](${shared})`,
+    });
+    const result = await archive({
+      cwd: root,
+      client,
+      now: new Date("2026-07-28T15:23:00.000Z"),
+      download: { resolveHost: publicResolver },
+    });
+    assert.deepEqual(fetched, [shared]);
+    assert.equal(result.assets, 1);
   } finally {
     globalThis.fetch = originalFetch;
     await rm(root, { recursive: true, force: true });
@@ -98,7 +163,7 @@ test("detects post-capture checksum changes", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), { headers: { "content-type": "image/png" } });
   try {
-    const result = await archive({ cwd: root, client: fixtureClient(), now: new Date("2026-07-28T15:21:00.000Z") });
+    const result = await archive({ cwd: root, client: fixtureClient(), now: new Date("2026-07-28T15:21:00.000Z"), download: { resolveHost: publicResolver } });
     await writeFile(join(result.snapshot, "pages/introduction-page-1.md"), "tampered\n");
     await assert.rejects(() => validateExistingSnapshot(result.snapshot), /Checksum mismatch/);
   } finally {

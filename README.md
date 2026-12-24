@@ -27,3 +27,8 @@ Collection is a separate workflow. It uses the official MCP endpoint and
 requires a read-only token supplied through the process environment. See the
 [reproduction guide](docs/REPRODUCING.md) for the collection commands and
 [security](docs/SECURITY.md) for the credential boundary.
+
+Rendered-image capture (`npm run archive:rendered-images <capture.json>`) requires
+`rsvg-convert` (librsvg) for SVG conversion and `sips` (macOS) or ImageMagick for
+other raster formats. See the [image coverage guide](docs/IMAGE_COVERAGE.md) for
+converter lookup and environment overrides.

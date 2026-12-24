@@ -10,7 +10,7 @@ npm test
 npm run validate
 ```
 
-`npm test` builds TypeScript and runs deterministic tests for snapshot creation, read-only tool selection, and checksum tamper detection. `npm run validate` verifies the canonical snapshot structure and every listed file digest. For a candidate image-capture JSON, consolidate a local copy to a temporary destination and compare the outputs. The default consolidation command writes the tracked inventory path.
+`npm test` builds TypeScript and runs deterministic tests for snapshot creation, read-only tool selection, checksum tamper detection, asset-download safety and limits, and rendered-image coverage refusal. `npm run validate` verifies the canonical snapshot structure and every listed file digest. For a candidate image-capture JSON, consolidate a local copy to a temporary destination and compare the outputs. The default consolidation command writes the tracked inventory path.
 
 The synthetic suite supplies a fake MCP client and deterministic PNG bytes.
 It exercises the same local writer and verifier used for full snapshots and

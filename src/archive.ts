@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
 import { DOCUMENT_ID, DOCUMENT_URL, MAX_PAGES, MAX_TOOL_CALLS, SCHEMA_VERSION, SNAPSHOTS_ROOT, STAGING_ROOT } from "./constants.js";
+import { downloadAsset, UnsafeAssetSourceError, type DownloadedAsset, type DownloadOptions } from "./download.js";
 import { absoluteResourceUri, pageIdFromUri, resolveToolPlan, unwrapToolResult, type ToolPlan } from "./tools.js";
 import { isObject, sha256, slug, stableJson, stringValue } from "./json.js";
 import type { McpClient, ToolDefinition } from "./mcp.js";
@@ -12,6 +13,7 @@ export type ArchiveOptions = {
   client: McpClient;
   now?: Date;
   dryRun?: boolean;
+  download?: DownloadOptions;
 };
 
 type Page = {
@@ -35,6 +37,7 @@ type Table = {
 };
 
 type Asset = { source: string; sources: string[]; path: string; sha256: string; bytes: number; mimeType: string };
+type SkippedAsset = { source: string; reason: string };
 
 const RETRY_ATTEMPTS = 4;
 
@@ -283,10 +286,16 @@ function extensionFor(mimeType: string): string {
   return ({ "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg", "application/pdf": ".pdf", "audio/mpeg": ".mp3", "video/mp4": ".mp4" } as Record<string, string>)[mimeType] ?? ".bin";
 }
 
-async function saveAssets(root: string, responses: unknown[]): Promise<{ assets: Asset[]; replacements: Map<string, string> }> {
+async function saveAssets(
+  root: string,
+  responses: unknown[],
+  download: DownloadOptions = {},
+): Promise<{ assets: Asset[]; replacements: Map<string, string>; skipped: SkippedAsset[] }> {
   const candidates = responses.flatMap((response) => assetCandidates(response));
   const assets = new Map<string, Asset>();
   const replacements = new Map<string, string>();
+  const downloaded = new Map<string, DownloadedAsset>();
+  const skipped = new Map<string, string>();
   for (const candidate of candidates) {
     let bytes: Uint8Array | undefined;
     let declaredMime = candidate.mimeType;
@@ -298,18 +307,28 @@ async function saveAssets(root: string, responses: unknown[]): Promise<{ assets:
       }
     }
     if (!bytes && candidate.source) {
-      const response = await fetch(candidate.source, { redirect: "error" });
-      if (!response.ok) throw new Error(`Failed to download MCP-emitted asset (${response.status}).`);
-      const length = Number(response.headers.get("content-length") ?? 0);
-      if (length > 100 * 1024 * 1024) throw new Error("Refusing an asset larger than 100 MiB.");
-      bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > 100 * 1024 * 1024) throw new Error("Refusing an asset larger than 100 MiB.");
-      declaredMime ??= response.headers.get("content-type")?.split(";", 1)[0];
+      let fetched = downloaded.get(candidate.source);
+      if (!fetched) {
+        try {
+          fetched = await downloadAsset(candidate.source, download);
+        } catch (error) {
+          if (error instanceof UnsafeAssetSourceError) {
+            skipped.set(candidate.source, error.message);
+            continue;
+          }
+          throw error;
+        }
+        downloaded.set(candidate.source, fetched);
+      }
+      bytes = fetched.bytes;
+      declaredMime ??= fetched.contentType ?? undefined;
     }
     if (!bytes || bytes.byteLength === 0) throw new Error("MCP returned an empty media asset.");
     const detected = magicMime(bytes);
     if (declaredMime?.startsWith("image/") && detected && declaredMime !== detected) throw new Error(`Asset MIME mismatch: expected ${declaredMime}, got ${detected}.`);
-    const mimeType = detected ?? declaredMime ?? "application/octet-stream";
+    const declaredMedia = declaredMime && (/^(?:image|audio|video)\//.test(declaredMime) || declaredMime === "application/pdf") ? declaredMime : undefined;
+    const mimeType = detected ?? declaredMedia;
+    if (!mimeType) throw new Error("Refusing to persist an asset without a recognized media type or magic-byte signature.");
     const digest = sha256(bytes);
     const archivePath = `assets/${digest}${extensionFor(mimeType)}`;
     const source = candidate.source ?? "inline MCP content";
@@ -324,7 +343,11 @@ async function saveAssets(root: string, responses: unknown[]): Promise<{ assets:
     }
     if (candidate.source) replacements.set(candidate.source, archivePath);
   }
-  return { assets: [...assets.values()].sort((a, b) => a.path.localeCompare(b.path)), replacements };
+  return {
+    assets: [...assets.values()].sort((a, b) => a.path.localeCompare(b.path)),
+    replacements,
+    skipped: [...skipped.entries()].map(([source, reason]) => ({ source, reason })).sort((a, b) => a.source.localeCompare(b.source)),
+  };
 }
 
 function localizeMarkdown(value: string, replacements: Map<string, string>): string {
@@ -430,7 +453,7 @@ export async function archive(options: ArchiveOptions): Promise<{ snapshot: stri
       });
     }
 
-    const { assets, replacements } = await saveAssets(stage, transcript.responses);
+    const { assets, replacements, skipped } = await saveAssets(stage, transcript.responses, options.download);
     for (const page of pages) {
       const path = `pages/${slug(page.title, page.id)}-${slug(page.id)}.md`;
       const content = localizeMarkdown(page.markdown, replacements);
@@ -460,6 +483,7 @@ export async function archive(options: ArchiveOptions): Promise<{ snapshot: stri
         pages: pages.map((page) => ({ id: page.id, title: page.title, parentId: page.parentId, markdown: `pages/${slug(page.title, page.id)}-${slug(page.id)}.md`, raw: `pages/${slug(page.title, page.id)}-${slug(page.id)}.json` })),
         tables: tables.map((table) => ({ id: table.id, name: table.name, rows: table.rows.length, directory: `tables/${slug(table.name, table.id)}-${slug(table.id)}`, uri: table.uri, sourcePages: table.sourcePages })),
         assets,
+        skippedAssets: skipped,
       },
       counts: { pages: pages.length, tables: tables.length, rows: tables.reduce((sum, table) => sum + table.rows.length, 0), assets: assets.length, toolCalls: transcript.count },
       files: fileIndex,

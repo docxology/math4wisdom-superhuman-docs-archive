@@ -1,8 +1,10 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { dirname, extname, join, relative } from "node:path";
+import { delimiter, dirname, extname, join, relative } from "node:path";
 
 import { ARCHIVE_ROOT, DOCUMENT_URL } from "./constants.js";
+import { downloadAsset, type DownloadOptions } from "./download.js";
 import { sha256, stableJson } from "./json.js";
 
 type CapturedImage = {
@@ -58,23 +60,60 @@ function remoteSource(asset: CapturedImage): string {
   return source;
 }
 
-async function fetchImage(source: string): Promise<{ bytes: Buffer; contentType: string | null }> {
-  const response = await fetch(source, { redirect: "error" });
-  if (!response.ok) throw new Error(`Rendered image request failed with HTTP ${response.status}.`);
-  const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() || null;
+async function fetchImage(source: string, download: DownloadOptions = {}): Promise<{ bytes: Buffer; contentType: string | null }> {
+  const downloaded = await downloadAsset(source, download);
+  const contentType = downloaded.contentType;
   if (contentType && !contentType.startsWith("image/")) throw new Error(`Rendered image returned non-image content (${contentType}).`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.byteLength === 0) throw new Error("Rendered image response was empty.");
-  if (bytes.byteLength > 100 * 1024 * 1024) throw new Error("Rendered image exceeds the 100 MiB safety limit.");
-  return { bytes, contentType };
+  return { bytes: Buffer.from(downloaded.bytes), contentType };
 }
 
 async function command(binary: string, args: string[]): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(binary, args, { stdio: "ignore" });
-    child.once("error", reject);
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") reject(new Error(`PNG converter ${binary} could not be started. Install a documented converter or set its environment variable.`));
+      else reject(error);
+    });
     child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${binary} exited with status ${code ?? "unknown"}.`)));
   });
+}
+
+async function findExecutable(names: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const pathEntries = (env.PATH ?? "").split(delimiter).filter(Boolean);
+  for (const name of names) {
+    if (name.includes("/") || name.includes("\\")) {
+      try { await access(name, constants.X_OK); return name; } catch { continue; }
+    }
+    for (const directory of pathEntries) {
+      const candidate = join(directory, name);
+      try { await access(candidate, constants.X_OK); return candidate; } catch { continue; }
+    }
+  }
+  return undefined;
+}
+
+export type PngConverter = { binary: string; arguments: (source: string, destination: string) => string[] };
+
+export async function resolvePngConverter(sourceExtension: string, env: NodeJS.ProcessEnv = process.env): Promise<PngConverter> {
+  if (sourceExtension === ".svg") {
+    const override = env.MATH4WISDOM_RSVG_CONVERT?.trim();
+    const overrideBinary = override ? await findExecutable([override], env) : undefined;
+    if (override && !overrideBinary) throw new Error(`MATH4WISDOM_RSVG_CONVERT was not found or is not executable: ${override}`);
+    const binary = overrideBinary ?? await findExecutable(["rsvg-convert"], env);
+    if (!binary) throw new Error("PNG conversion for SVG requires rsvg-convert (install librsvg) on PATH, or set MATH4WISDOM_RSVG_CONVERT.");
+    return { binary, arguments: (source, destination) => ["--format=png", "--output", destination, source] };
+  }
+  const override = env.MATH4WISDOM_PNG_CONVERTER?.trim();
+  if (override) {
+    const binary = await findExecutable([override], env);
+    if (!binary) throw new Error(`MATH4WISDOM_PNG_CONVERTER was not found or is not executable: ${override}`);
+    return { binary, arguments: (source, destination) => [source, destination] };
+  }
+  const sips = await findExecutable(["sips"], env);
+  if (sips) return { binary: sips, arguments: (source, destination) => ["--setProperty", "format", "png", source, "--out", destination] };
+  const magick = await findExecutable(["magick", "convert"], env);
+  if (magick) return { binary: magick, arguments: (source, destination) => [source, destination] };
+  throw new Error(`PNG conversion for ${sourceExtension || "raster images"} requires sips (macOS) or ImageMagick (magick/convert) on PATH, or set MATH4WISDOM_PNG_CONVERTER.`);
 }
 
 async function toPng(source: string, destination: string, sourceExtension: string): Promise<void> {
@@ -82,11 +121,8 @@ async function toPng(source: string, destination: string, sourceExtension: strin
     await writeFile(destination, await readFile(source), { flag: "wx" });
     return;
   }
-  if (sourceExtension === ".svg") {
-    await command("/opt/homebrew/bin/rsvg-convert", ["--format=png", "--output", destination, source]);
-    return;
-  }
-  await command("/usr/bin/sips", ["--setProperty", "format", "png", source, "--out", destination]);
+  const converter = await resolvePngConverter(sourceExtension);
+  await command(converter.binary, converter.arguments(source, destination));
 }
 
 async function indexedFiles(root: string, directory = root): Promise<{ path: string; sha256: string; bytes: number }[]> {
@@ -103,12 +139,33 @@ async function indexedFiles(root: string, directory = root): Promise<{ path: str
   return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-export async function archiveRenderedImages(cwd: string, inputPath: string, now = new Date()): Promise<{ output: string; images: number; complete: boolean }> {
+function pageIdSet(list: unknown, label: string): Set<string> {
+  if (!Array.isArray(list) || list.some((id) => typeof id !== "string" || !id.trim())) throw new Error(`Invalid ${label} in rendered-image capture input.`);
+  const set = new Set(list as string[]);
+  if (set.size !== list.length) throw new Error(`Duplicate page ID in ${label}.`);
+  return set;
+}
+
+function validateCoverage(coverage: CaptureInput["coverage"]): { attempted: Set<string>; completed: Set<string> } {
+  const attempted = pageIdSet(coverage.attemptedPageIds, "attemptedPageIds");
+  const completed = pageIdSet(coverage.completedPageIds, "completedPageIds");
+  const failed = pageIdSet(coverage.failedPageIds, "failedPageIds");
+  if (attempted.size === 0) throw new Error("Rendered-image capture coverage is empty; refusing to publish.");
+  const overlap = [...completed].filter((id) => failed.has(id));
+  if (overlap.length > 0) throw new Error(`Rendered-image coverage lists the same page as completed and failed: ${overlap.join(", ")}.`);
+  const union = new Set([...completed, ...failed]);
+  const missing = [...attempted].filter((id) => !union.has(id));
+  const extra = [...union].filter((id) => !attempted.has(id));
+  if (missing.length > 0 || extra.length > 0) throw new Error("Rendered-image coverage attemptedPageIds must equal the disjoint union of completedPageIds and failedPageIds.");
+  if (failed.size > 0) throw new Error(`Refusing to publish an incomplete rendered-image capture: ${failed.size} page(s) failed (${[...failed].join(", ")}).`);
+  return { attempted, completed };
+}
+
+export async function archiveRenderedImages(cwd: string, inputPath: string, now = new Date(), download: DownloadOptions = {}): Promise<{ output: string; images: number; complete: boolean }> {
   const inputValue = JSON.parse(await readFile(inputPath, "utf8")) as CaptureInput & { instances?: CapturedImage[] };
   const input = { ...inputValue, assets: inputValue.assets ?? inputValue.instances ?? [] };
-  if (!Array.isArray(input.assets) || !input.coverage || !Array.isArray(input.coverage.attemptedPageIds) || !Array.isArray(input.coverage.completedPageIds) || !Array.isArray(input.coverage.failedPageIds)) {
-    throw new Error("Invalid rendered-image capture input.");
-  }
+  if (!Array.isArray(input.assets) || !input.coverage || typeof input.coverage !== "object") throw new Error("Invalid rendered-image capture input.");
+  const { completed } = validateCoverage(input.coverage);
   const name = captureName(now);
   const root = join(cwd, ARCHIVE_ROOT, "rendered-images");
   const stage = join(root, ".staging", `${name}-${process.pid}`);
@@ -119,6 +176,7 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
     const uniqueAssets = new Map<string, CapturedImage & { occurrences: OutputAsset["occurrences"] }>();
     for (const asset of input.assets) {
       if (!asset || typeof asset.pageId !== "string" || typeof asset.pageTitle !== "string") throw new Error("Invalid rendered image occurrence input.");
+      if (!completed.has(asset.pageId)) throw new Error(`Rendered image refers to page ${asset.pageId}, which is not in completedPageIds.`);
       const sourceUrl = remoteSource(asset);
       const occurrence = { pageId: asset.pageId, pageTitle: asset.pageTitle, alt: asset.alt ?? "", width: asset.width ?? null, height: asset.height ?? null, naturalWidth: asset.naturalWidth ?? null, naturalHeight: asset.naturalHeight ?? null };
       const existing = uniqueAssets.get(sourceUrl);
@@ -132,7 +190,7 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
     let cursor = 0;
     async function processAsset(asset: CapturedImage & { occurrences: OutputAsset["occurrences"] }): Promise<OutputAsset> {
       const sourceUrl = remoteSource(asset);
-      const fetched = typeof asset.localPath === "string" ? { bytes: await readFile(asset.localPath), contentType: asset.contentType ?? null } : await fetchImage(sourceUrl);
+      const fetched = typeof asset.localPath === "string" ? { bytes: await readFile(asset.localPath), contentType: asset.contentType ?? null } : await fetchImage(sourceUrl, download);
       const bytes = fetched.bytes;
       if (bytes.byteLength === 0) throw new Error(`Rendered image is empty: ${sourceUrl}`);
       const normalizedAsset = { ...asset, sourceUrl, contentType: fetched.contentType ?? asset.contentType ?? null, name: asset.name ?? new URL(sourceUrl).pathname.split("/").pop() ?? "asset" };
@@ -180,12 +238,11 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
     await Promise.all(Array.from({ length: 8 }, () => worker()));
     const outputs = results.filter((asset): asset is OutputAsset => asset !== undefined);
     const files = await indexedFiles(stage);
-    const complete = input.coverage.failedPageIds.length === 0;
     await writeFile(join(stage, "manifest.json"), stableJson({
       schemaVersion: 1,
       source: { documentUrl: DOCUMENT_URL, baseSnapshot: input.baseSnapshot, method: "public rendered-page asset capture" },
       capturedAt: now.toISOString(),
-      complete,
+      complete: true,
       coverage: input.coverage,
       counts: { images: outputs.length, occurrences: outputs.reduce((total, asset) => total + asset.occurrences.length, 0), pngs: outputs.length },
       assets: outputs.sort((left, right) => left.sourceUrl.localeCompare(right.sourceUrl)),
@@ -193,7 +250,7 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
     }), "utf8");
     await mkdir(root, { recursive: true });
     await rename(stage, output);
-    return { output, images: outputs.length, complete };
+    return { output, images: outputs.length, complete: true };
   } catch (error) {
     await rm(stage, { recursive: true, force: true });
     throw error;
