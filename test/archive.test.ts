@@ -147,6 +147,60 @@ test("downloads each unique asset source URL only once", async () => {
   }
 });
 
+test("localizes prefix-overlapping asset URLs without corrupting them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    const marker = url.endsWith("?w=1") ? 2 : 1;
+    return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, marker]), { headers: { "content-type": "image/png" } });
+  };
+  try {
+    const shortUrl = "https://assets.example.test/a.png";
+    const longUrl = `${shortUrl}?w=1`;
+    const client = fixtureClient({
+      metadata: {},
+      content: `# Introduction\n\n![short](${shortUrl})\n\n![long](${longUrl})`,
+    });
+    const result = await archive({
+      cwd: root,
+      client,
+      now: new Date("2026-07-28T15:24:00.000Z"),
+      download: { resolveHost: publicResolver },
+    });
+    const markdown = await readFile(join(result.snapshot, "pages/introduction-page-1.md"), "utf8");
+    const links = [...markdown.matchAll(/!\[[^\]]*\]\((\.\.\/assets\/[0-9a-f]{64}\.png)\)/g)].map((match) => match[1]);
+    assert.equal(links.length, 2);
+    assert.notEqual(links[0], links[1]);
+    assert.doesNotMatch(markdown, /\?w=1/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses an inline data asset above the configured size limit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
+  try {
+    const payload = Buffer.alloc(100, 1).toString("base64");
+    const client = fixtureClient({
+      metadata: {},
+      content: `# Introduction\n\n![inline](data:image/png;base64,${payload})`,
+    });
+    await assert.rejects(
+      () => archive({
+        cwd: root,
+        client,
+        now: new Date("2026-07-28T15:25:00.000Z"),
+        download: { resolveHost: publicResolver, maxBytes: 16 },
+      }),
+      /larger than 16 bytes/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("rejects ambiguous or write-like MCP tools", () => {
   const ambiguous = tools.map((tool) => ({ ...tool }));
   ambiguous.push({ ...tools.find((tool) => tool.name === "content_read")! });

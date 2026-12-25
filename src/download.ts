@@ -39,22 +39,63 @@ function isPrivateIPv4(address: string): boolean {
   return false;
 }
 
-function isPrivateIPv6(address: string): boolean {
-  const lower = address.toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower) ?? /^::(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (mapped) return isPrivateIPv4(mapped[1]);
-  const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hexMapped) {
-    const high = Number.parseInt(hexMapped[1], 16);
-    const low = Number.parseInt(hexMapped[2], 16);
-    return isPrivateIPv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+function ipv4FromHextets(high: number, low: number): string {
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+}
+
+function parseIPv6Hextets(address: string): number[] | undefined {
+  let text = address.toLowerCase().split("%", 1)[0] ?? address.toLowerCase();
+  const embedded = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  if (embedded) {
+    const octets = embedded.slice(1).map(Number);
+    if (octets.some((octet) => octet > 255)) return undefined;
+    const high = (octets[0] << 8) | octets[1];
+    const low = (octets[2] << 8) | octets[3];
+    text = `${text.slice(0, embedded.index)}${high.toString(16)}:${low.toString(16)}`;
   }
-  if (lower === "::" || lower === "::1") return true;
-  const first = lower.split(":", 1)[0] ?? "";
-  if (/^fe[89ab]/.test(first)) return true;
-  if (/^f[cd]/.test(first)) return true;
-  if (/^ff/.test(first)) return true;
-  if (/^fec/.test(first)) return true;
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const parseGroup = (group: string): number | undefined =>
+    /^[0-9a-f]{1,4}$/.test(group) ? Number.parseInt(group, 16) : undefined;
+  const head = halves[0] ? halves[0].split(":").map(parseGroup) : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":").map(parseGroup) : [];
+  if (head.some((value) => value === undefined) || tail.some((value) => value === undefined)) return undefined;
+  const leading = head as number[];
+  const trailing = tail as number[];
+  if (halves.length === 1) return leading.length === 8 ? leading : undefined;
+  const missing = 8 - leading.length - trailing.length;
+  if (missing < 1) return undefined;
+  return [...leading, ...Array<number>(missing).fill(0), ...trailing];
+}
+
+function isPrivateIPv6(address: string): boolean {
+  const hextets = parseIPv6Hextets(address);
+  if (!hextets) return true;
+  const [first, second] = hextets;
+  if (first === undefined || second === undefined) return true;
+  if (hextets.slice(0, 5).every((hextet) => hextet === 0)) {
+    if (hextets[5] === 0xffff || hextets[5] === 0) {
+      return isPrivateIPv4(ipv4FromHextets(hextets[6], hextets[7]));
+    }
+    return true;
+  }
+  if (first === 0x0064 && second === 0xff9b) {
+    if (hextets[2] === 1) return true;
+    if (hextets[2] === 0 && hextets[3] === 0 && hextets[4] === 0 && hextets[5] === 0) {
+      return isPrivateIPv4(ipv4FromHextets(hextets[6], hextets[7]));
+    }
+    return true;
+  }
+  if (first === 0x2002) return isPrivateIPv4(ipv4FromHextets(hextets[1], hextets[2]));
+  if (first === 0x2001 && second === 0x0000) {
+    const clientHigh = (~hextets[6]) & 0xffff;
+    const clientLow = (~hextets[7]) & 0xffff;
+    return isPrivateIPv4(ipv4FromHextets(hextets[2], hextets[3])) || isPrivateIPv4(ipv4FromHextets(clientHigh, clientLow));
+  }
+  if ((first & 0xffc0) === 0xfe80) return true;
+  if ((first & 0xffc0) === 0xfec0) return true;
+  if ((first & 0xfe00) === 0xfc00) return true;
+  if ((first & 0xff00) === 0xff00) return true;
   return false;
 }
 
