@@ -11,7 +11,10 @@ verification, image coverage, and refresh workflow. The
 [technical manuscript](docs/manuscript/README.md) describes what the retained
 records establish and how to build the report offline.
 
-With Node.js 22 or newer, install dependencies and run the offline tests.
+## Install and run
+
+With Node.js 22 or newer (the repository pins the tested version in
+[.node-version](.node-version)), install dependencies and run the offline tests:
 
 ```sh
 npm ci
