@@ -46,8 +46,8 @@ the corpus; `docs/IMAGE_COVERAGE.md` records how images are accounted for.
   Correcting history in place destroys the property the archive exists to provide.
 - **Fail closed.** A document that cannot be retrieved must appear as a recorded failure, never
   as absent. Do not add a silent skip to make a run finish.
-- There is no CI workflow. `npm test` is the only gate, and it runs against `dist/`, so a change
-  that does not build is not tested.
+- `.github/workflows/ci.yml` runs `npm ci` and `npm test` on push and pull requests. `npm test`
+  builds and runs against `dist/`, so a change that does not build is not tested.
 - Read `docs/ARCHIVE_FORMAT.md` before touching the writer, the manifest shape or the inventory, and
   keep the document in step with the code.
 - Browser-driven retrieval is a fallback with its own handoff notes; keep it separate from the
