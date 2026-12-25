@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -103,4 +103,62 @@ test("publishes a complete capture with consistent coverage", async () => {
 test("reports missing conversion tools instead of spawning hardcoded macOS paths", async () => {
   await assert.rejects(() => resolvePngConverter(".svg", { PATH: "" }), /rsvg-convert/);
   await assert.rejects(() => resolvePngConverter(".jpg", { PATH: "" }), /sips.*ImageMagick/);
+});
+
+test("removes staging only after in-flight workers settle on failure", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-rendered-"));
+  try {
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9]);
+    const fetchImpl = (async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    }) as unknown as typeof fetch;
+    const inputPath = await writeCapture(root, {
+      baseSnapshot: "archive/snapshots/test",
+      coverage: { attemptedPageIds: ["p1"], completedPageIds: ["p1"], failedPageIds: [] },
+      assets: [
+        { pageId: "p1", pageTitle: "Page One", sourceUrl: "https://assets.example.test/missing.png", localPath: join(root, "does-not-exist.png") },
+        ...Array.from({ length: 8 }, (_, index) => ({ pageId: "p1", pageTitle: "Page One", sourceUrl: `https://assets.example.test/slow-${index}.png` })),
+      ],
+    });
+    await assert.rejects(
+      () => archiveRenderedImages(root, inputPath, captureNow, {
+        resolveHost: async () => ["93.184.216.34"],
+        fetchImpl,
+        timeoutMs: 5_000,
+      }),
+      /ENOENT/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    let leftovers: string[] = [];
+    try { leftovers = await readdir(join(root, "archive/rendered-images/.staging")); } catch { leftovers = []; }
+    assert.deepEqual(leftovers, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses a localPath image above the configured size limit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-rendered-"));
+  try {
+    const imagePath = join(root, "big.png");
+    await writeFile(imagePath, Buffer.alloc(100, 1));
+    const inputPath = await writeCapture(root, {
+      baseSnapshot: "archive/snapshots/test",
+      coverage: { attemptedPageIds: ["p1"], completedPageIds: ["p1"], failedPageIds: [] },
+      assets: [{
+        pageId: "p1",
+        pageTitle: "Page One",
+        sourceUrl: "https://assets.example.test/a.png",
+        localPath: imagePath,
+        contentType: "image/png",
+      }],
+    });
+    await assert.rejects(
+      () => archiveRenderedImages(root, inputPath, captureNow, { maxBytes: 16 }),
+      /larger than 16 bytes/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
-import { DOCUMENT_ID, DOCUMENT_URL, MAX_PAGES, MAX_TOOL_CALLS, SCHEMA_VERSION, SNAPSHOTS_ROOT, STAGING_ROOT } from "./constants.js";
+import { DOCUMENT_ID, DOCUMENT_URL, MAX_ASSET_BYTES, MAX_PAGES, MAX_TOOL_CALLS, SCHEMA_VERSION, SNAPSHOTS_ROOT, STAGING_ROOT } from "./constants.js";
 import { downloadAsset, UnsafeAssetSourceError, type DownloadedAsset, type DownloadOptions } from "./download.js";
 import { absoluteResourceUri, pageIdFromUri, resolveToolPlan, unwrapToolResult, type ToolPlan } from "./tools.js";
 import { isObject, sha256, slug, stableJson, stringValue } from "./json.js";
@@ -292,6 +292,8 @@ async function saveAssets(
   download: DownloadOptions = {},
 ): Promise<{ assets: Asset[]; replacements: Map<string, string>; skipped: SkippedAsset[] }> {
   const candidates = responses.flatMap((response) => assetCandidates(response));
+  const maxBytes = download.maxBytes ?? MAX_ASSET_BYTES;
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new Error("Asset size limit must be a positive number of bytes.");
   const assets = new Map<string, Asset>();
   const replacements = new Map<string, string>();
   const downloaded = new Map<string, DownloadedAsset>();
@@ -300,6 +302,9 @@ async function saveAssets(
     let bytes: Uint8Array | undefined;
     let declaredMime = candidate.mimeType;
     if (candidate.base64) {
+      const commaIndex = candidate.base64.indexOf(",");
+      const payloadLength = commaIndex >= 0 ? candidate.base64.length - commaIndex - 1 : candidate.base64.length;
+      if (Math.ceil(payloadLength * 3 / 4) > maxBytes) throw new Error(`Refusing an asset larger than ${maxBytes} bytes.`);
       const decoded = decodeData(candidate.base64);
       if (decoded) { bytes = decoded.bytes; declaredMime ??= decoded.mimeType; }
       else {
@@ -324,6 +329,7 @@ async function saveAssets(
       declaredMime ??= fetched.contentType ?? undefined;
     }
     if (!bytes || bytes.byteLength === 0) throw new Error("MCP returned an empty media asset.");
+    if (bytes.byteLength > maxBytes) throw new Error(`Refusing an asset larger than ${maxBytes} bytes.`);
     const detected = magicMime(bytes);
     if (declaredMime?.startsWith("image/") && detected && declaredMime !== detected) throw new Error(`Asset MIME mismatch: expected ${declaredMime}, got ${detected}.`);
     const declaredMedia = declaredMime && (/^(?:image|audio|video)\//.test(declaredMime) || declaredMime === "application/pdf") ? declaredMime : undefined;
@@ -350,10 +356,15 @@ async function saveAssets(
   };
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function localizeMarkdown(value: string, replacements: Map<string, string>): string {
-  let localized = value;
-  for (const [url, path] of replacements) localized = localized.replaceAll(url, `../${path}`);
-  return localized;
+  if (replacements.size === 0) return value;
+  const urls = [...replacements.keys()].sort((left, right) => right.length - left.length);
+  const pattern = new RegExp(urls.map(escapeRegExp).join("|"), "g");
+  return value.replace(pattern, (matched) => `../${replacements.get(matched)!}`);
 }
 
 async function files(root: string, directory = root): Promise<{ path: string; sha256: string; bytes: number }[]> {

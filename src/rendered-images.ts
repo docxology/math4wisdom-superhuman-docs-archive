@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { delimiter, dirname, extname, join, relative } from "node:path";
 
-import { ARCHIVE_ROOT, DOCUMENT_URL } from "./constants.js";
+import { ARCHIVE_ROOT, DOCUMENT_URL, MAX_ASSET_BYTES } from "./constants.js";
 import { downloadAsset, type DownloadOptions } from "./download.js";
 import { sha256, stableJson } from "./json.js";
 
@@ -166,6 +166,8 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
   const input = { ...inputValue, assets: inputValue.assets ?? inputValue.instances ?? [] };
   if (!Array.isArray(input.assets) || !input.coverage || typeof input.coverage !== "object") throw new Error("Invalid rendered-image capture input.");
   const { completed } = validateCoverage(input.coverage);
+  const maxBytes = download.maxBytes ?? MAX_ASSET_BYTES;
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new Error("Asset size limit must be a positive number of bytes.");
   const name = captureName(now);
   const root = join(cwd, ARCHIVE_ROOT, "rendered-images");
   const stage = join(root, ".staging", `${name}-${process.pid}`);
@@ -190,9 +192,17 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
     let cursor = 0;
     async function processAsset(asset: CapturedImage & { occurrences: OutputAsset["occurrences"] }): Promise<OutputAsset> {
       const sourceUrl = remoteSource(asset);
-      const fetched = typeof asset.localPath === "string" ? { bytes: await readFile(asset.localPath), contentType: asset.contentType ?? null } : await fetchImage(sourceUrl, download);
+      let fetched: { bytes: Buffer; contentType: string | null };
+      if (typeof asset.localPath === "string") {
+        const info = await stat(asset.localPath);
+        if (info.size > maxBytes) throw new Error(`Refusing an asset larger than ${maxBytes} bytes.`);
+        fetched = { bytes: await readFile(asset.localPath), contentType: asset.contentType ?? null };
+      } else {
+        fetched = await fetchImage(sourceUrl, download);
+      }
       const bytes = fetched.bytes;
       if (bytes.byteLength === 0) throw new Error(`Rendered image is empty: ${sourceUrl}`);
+      if (bytes.byteLength > maxBytes) throw new Error(`Refusing an asset larger than ${maxBytes} bytes.`);
       const normalizedAsset = { ...asset, sourceUrl, contentType: fetched.contentType ?? asset.contentType ?? null, name: asset.name ?? new URL(sourceUrl).pathname.split("/").pop() ?? "asset" };
       const extensionName = extension(normalizedAsset);
       const originalDigest = sha256(bytes);
@@ -227,15 +237,26 @@ export async function archiveRenderedImages(cwd: string, inputPath: string, now 
       };
       return outputAsset;
     }
+    let failure: unknown;
+    let stopped = false;
     async function worker(): Promise<void> {
-      while (true) {
+      while (!stopped) {
         const index = cursor;
         cursor += 1;
         if (index >= assets.length) return;
-        results[index] = await processAsset(assets[index]);
+        try {
+          results[index] = await processAsset(assets[index]);
+        } catch (error) {
+          if (!stopped) {
+            stopped = true;
+            failure = error;
+          }
+          return;
+        }
       }
     }
     await Promise.all(Array.from({ length: 8 }, () => worker()));
+    if (stopped) throw failure;
     const outputs = results.filter((asset): asset is OutputAsset => asset !== undefined);
     const files = await indexedFiles(stage);
     await writeFile(join(stage, "manifest.json"), stableJson({

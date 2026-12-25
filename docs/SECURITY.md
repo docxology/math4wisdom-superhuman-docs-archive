@@ -18,7 +18,7 @@ Browser authentication is user-driven. The workflow may use visible, user-approv
 
 The archive is read-only. It must not alter a Docs page, table, row, view, comment, permission, or control. It must not scrape a fallback public document API or crawl linked sites.
 
-MCP-emitted media is fetched only over HTTPS from public addresses. Non-HTTPS, loopback, private, link-local, and metadata endpoints are refused before any request, and refused candidates are recorded in the snapshot's `inventory.skippedAssets`. Downloads enforce a timeout and stream the 100 MiB size limit.
+MCP-emitted media is fetched only over HTTPS from public addresses. Non-HTTPS, loopback, private, link-local, and metadata endpoints are refused before any request, and refused candidates are recorded in the snapshot's `inventory.skippedAssets`. Downloads enforce a timeout and stream the 100 MiB size limit; inline `data:` media and rendered-image `localPath` inputs are held to the same limit before being written.
 
 ## Publication review
 
