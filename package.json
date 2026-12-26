@@ -15,7 +15,8 @@
     "archive": "npm run build && node dist/src/cli.js archive",
     "archive:rendered-images": "npm run build && node dist/src/rendered-images.js",
     "consolidate:images": "node scripts/consolidate-image-inventory.mjs",
-    "validate": "npm run build && node dist/src/cli.js validate"
+    "validate": "npm run build && node dist/src/cli.js validate",
+    "typecheck": "tsc --project tsconfig.json --noEmit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0"
@@ -23,5 +24,6 @@
   "devDependencies": {
     "@types/node": "26.1.2",
     "typescript": "5.9.3"
-  }
+  },
+  "license": "MIT"
 }

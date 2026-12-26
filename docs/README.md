@@ -26,3 +26,5 @@ The public repository contains one canonical structured MCP snapshot:
 It contains 296 pages, 27 tables, 676 rows, normalized Markdown, raw MCP responses, and checksums. Rendered public-page assets are represented by the single deduplicated inventory at `archive/rendered-images/consolidated-inventory.json`.
 
 The archive is intentionally metadata-first for rendered images. It records source URLs, occurrence counts, page references, alt text, and dimensions; it does not claim a complete local PNG projection.
+
+- [Generated API index](api/index.md) — per-module TypeScript export reference.
