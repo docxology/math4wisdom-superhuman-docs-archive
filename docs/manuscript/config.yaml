@@ -14,3 +14,16 @@ render:
     slides: false
     docx: false
     epub: false
+authors:
+  - name: "Daniel Ari Friedman"
+    orcid: "0000-0001-6232-9096"
+
+files:
+  - "00_abstract.md"
+  - "01_methods.md"
+  - "02_evidence.md"
+  - "03_limits.md"
+  - "99_references.md"
+publication:
+  repository_url: "https://github.com/docxology/math4wisdom-superhuman-docs-archive"
+  year: "2026"

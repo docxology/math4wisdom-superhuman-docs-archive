@@ -1,0 +1,6 @@
+[project]
+name = "math4wisdom-superhuman-docs-archive"
+version = "0.1.0"
+description = "The repository contains a timestamped structured snapshot of the public Math4Wisdom document, a read-only capture tool, a local verifier, and a deduplicated inventory of rendered images. The snapshot retains original structured responses and exposes normalized Markdown and lossle"
+requires-python = ">=3.11"
+dependencies = []

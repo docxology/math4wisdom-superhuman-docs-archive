@@ -35,3 +35,8 @@ Rendered-image capture (`npm run archive:rendered-images <capture.json>`) requir
 `rsvg-convert` (librsvg) for SVG conversion and `sips` (macOS) or ImageMagick for
 other raster formats. See the [image coverage guide](docs/IMAGE_COVERAGE.md) for
 converter lookup and environment overrides.
+
+## Repository standard
+
+- Usage and distribution terms are recorded in the project license file; see [docs/repository-standard.md](docs/repository-standard.md).
+- Cite this repository using [CITATION.cff](CITATION.cff).
