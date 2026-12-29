@@ -3,7 +3,7 @@
   "@type": "SoftwareSourceCode",
   "name": "math4wisdom-superhuman-docs-archive",
   "description": "The repository contains a timestamped structured snapshot of the public Math4Wisdom document, a read-only capture tool, a local verifier, and a deduplicated inventory of rendered images. The snapshot retains original structured responses and exposes normalized Markdown and lossle",
-  "version": "0.1.0",
+  "version": "2026.12.29",
   "license": "https://spdx.org/licenses/Apache-2.0",
   "codeRepository": "https://github.com/docxology/math4wisdom-superhuman-docs-archive",
   "author": [

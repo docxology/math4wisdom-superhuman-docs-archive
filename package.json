@@ -1,6 +1,6 @@
 {
   "name": "math4wisdom-superhuman-docs-archive",
-  "version": "0.1.0",
+  "version": "2026.12.29",
   "private": true,
   "description": "A fail-closed, local archive tool for the Math4Wisdom Superhuman Docs document.",
   "type": "module",
