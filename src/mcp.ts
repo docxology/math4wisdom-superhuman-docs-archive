@@ -30,7 +30,7 @@ export async function connectSuperhumanDocs(token: string): Promise<McpClient> {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   const client = new Client(
-    { name: "math4wisdom-superhuman-docs-archive", version: "0.1.0" },
+    { name: "math4wisdom-superhuman-docs-archive", version: "2026.12.29" },
     { capabilities: {} },
   );
   await client.connect(transport);
