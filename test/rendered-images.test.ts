@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { access, cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,6 +14,40 @@ async function writeCapture(root: string, value: unknown): Promise<string> {
   await writeFile(inputPath, JSON.stringify(value), "utf8");
   return inputPath;
 }
+
+test("runs the built CLI from paths with spaces and through a directory symlink", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-cli-"));
+  try {
+    const directory = join(root, "compiled sources");
+    const alias = join(root, "alias");
+    await cp(new URL("../src/", import.meta.url), directory, { recursive: true });
+    await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
+    await symlink(directory, alias, process.platform === "win32" ? "junction" : "dir");
+    const options = { cwd: root, encoding: "utf8", timeout: 10000 } as const;
+    const missing = spawnSync(process.execPath, [join(directory, "rendered-images.js")], options);
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /Usage: node rendered-images\.js/);
+
+    const input = await writeCapture(root, {
+      baseSnapshot: "archive/snapshots/test",
+      coverage: { attemptedPageIds: ["p1"], completedPageIds: ["p1"], failedPageIds: [] },
+      assets: [],
+    });
+    const run = spawnSync(process.execPath, [join(alias, "rendered-images.js"), input], options);
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(run.stdout);
+    assert.equal(result.complete, true);
+    await access(join(result.output, "manifest.json"));
+
+    const imported = spawnSync(process.execPath, [
+      "--input-type=module", "--eval", 'await import("./compiled sources/rendered-images.js")',
+    ], options);
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(imported.stdout, "");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("refuses to publish a capture with a failed page route", async () => {
   const root = await mkdtemp(join(tmpdir(), "math4wisdom-rendered-"));
