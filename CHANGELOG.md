@@ -6,6 +6,11 @@ All notable changes to `math4wisdom-superhuman-docs-archive` are documented here
 
 ## [Unreleased]
 
+### Fixed
+
+- Snapshot validation rejects missing inventory checksums and duplicate file index entries.
+- The rendered-image command runs from directories with spaces and through symlinks.
+
 ## [2026.12.29] (planned)
 
 ### Changed

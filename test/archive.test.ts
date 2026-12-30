@@ -212,6 +212,83 @@ test("rejects ambiguous or write-like MCP tools", () => {
   assert.throws(() => resolveToolPlan(mutated), /Expected exactly one read-only tableRowsRead/);
 });
 
+async function indexedSnapshot(root: string) {
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
+  const client = fixtureClient({ metadata: {}, content: `![inline](data:image/png;base64,${png})` });
+  const { snapshot } = await archive({ cwd: root, client });
+  const path = join(snapshot, "manifest.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  const files: { path: string; sha256: string }[] = manifest.files;
+  return { snapshot, path, manifest, files };
+}
+
+test("requires one checksum per inventoried file, including pages, tables and assets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-index-"));
+  try {
+    const { snapshot, path, manifest, files } = await indexedSnapshot(root);
+    const [page] = manifest.inventory.pages;
+    const [table] = manifest.inventory.tables;
+    const [asset] = manifest.inventory.assets;
+    const required = [page.markdown, page.raw, asset.path,
+      ...["schema.json", "rows.json", "rows.csv"].map((name) => join(table.directory, name))];
+
+    for (const target of required) {
+      const remaining = files.filter((file) => file.path !== join(target));
+      assert.equal(remaining.length, files.length - 1);
+      await writeFile(path, JSON.stringify({ ...manifest, files: remaining }));
+      await assert.rejects(() => validateExistingSnapshot(snapshot), /Missing checksum entry/);
+    }
+    await writeFile(path, JSON.stringify({ ...manifest, files: [] }));
+    await assert.rejects(() => validateExistingSnapshot(snapshot), /Missing checksum entry/);
+    await writeFile(path, JSON.stringify({ ...manifest, files: [...files, files[0]] }));
+    await assert.rejects(() => validateExistingSnapshot(snapshot), /Duplicate checksum entry/);
+
+    asset.sha256 = "0".repeat(64);
+    await writeFile(path, JSON.stringify(manifest));
+    await assert.rejects(() => validateExistingSnapshot(snapshot), /Checksum mismatch/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("accepts Windows checksum paths and rejects rooted or duplicate aliases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-paths-"));
+  try {
+    const { snapshot, path, manifest, files } = await indexedSnapshot(root);
+    const validate = async (index: typeof files) => {
+      await writeFile(path, JSON.stringify({ ...manifest, files: index }));
+      await validateExistingSnapshot(snapshot);
+    };
+    const portable = files.map((file) => ({ ...file, path: file.path.replaceAll("\\", "/") }));
+    const windows = portable.map((file) => ({ ...file, path: file.path.replaceAll("/", "\\") }));
+    await validate(windows);
+
+    const { pages, tables, assets } = manifest.inventory;
+    const markdown = portable.find((file) => file.path === pages[0].markdown);
+    assert.ok(markdown);
+    const withAlias = (alias: string) => validate([...portable, { ...markdown, path: alias }]);
+    for (const alias of [`./${markdown.path}`, markdown.path.replace("/", "//"), markdown.path.replaceAll("/", "\\")]) {
+      await assert.rejects(() => withAlias(alias), /Duplicate checksum entry/, alias);
+    }
+    for (const alias of ["", ".", `/${markdown.path}`, `\\${markdown.path}`, `C:${markdown.path}`,
+      `./C:/${markdown.path}`, `tmp\\..\\${markdown.path}`, `${markdown.path}/`]) {
+      await assert.rejects(() => withAlias(alias), /Invalid archive path/, JSON.stringify(alias));
+    }
+
+    for (const [item, field] of [[pages[0], "markdown"], [pages[0], "raw"], [tables[0], "directory"], [assets[0], "path"]]) {
+      const original = item[field];
+      item[field] = `tmp/../${original}`;
+      await assert.rejects(() => validate(portable), /Invalid archive path/, field);
+      item[field] = original.replaceAll("/", "\\");
+    }
+    await validate(portable);
+    await rm(join(snapshot, markdown.path));
+    await assert.rejects(() => validate(windows), { code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("detects post-capture checksum changes", async () => {
   const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
   const originalFetch = globalThis.fetch;

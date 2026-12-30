@@ -14,7 +14,9 @@ npm run validate
 
 The synthetic suite supplies a fake MCP client and deterministic PNG bytes.
 It exercises the same local writer and verifier used for full snapshots and
-checks refusal after modifying a captured file. With a sparse checkout, use
+checks refusal after modifying a captured file or removing or duplicating
+a checksum entry. It also invokes the built rendered-image command from a
+path containing spaces and through a directory symlink. With a sparse checkout, use
 the [manuscript receipt check](manuscript/README.md) to validate the retained
 manifest and image inventory aggregates. Full file-by-file verification
 requires the complete snapshot tree.
