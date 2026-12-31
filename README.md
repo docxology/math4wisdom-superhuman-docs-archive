@@ -38,5 +38,5 @@ converter lookup and environment overrides.
 
 ## Repository standard
 
-- Usage and distribution terms are recorded in the project license file; see [docs/repository-standard.md](docs/repository-standard.md).
+- Usage and distribution terms are recorded in the [MIT license](LICENSE); see [docs/repository-standard.md](docs/repository-standard.md).
 - Cite this repository using [CITATION.cff](CITATION.cff).
