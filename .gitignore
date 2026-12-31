@@ -6,3 +6,7 @@ dist/
 archive/.staging/
 *.log
 .DS_Store
+
+# Generated artifacts
+__pycache__/
+*.pyc
