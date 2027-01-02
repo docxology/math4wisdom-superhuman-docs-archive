@@ -60,6 +60,77 @@ function fixtureClient(options: { metadata?: unknown; content?: string } = {}): 
 
 const publicResolver = async () => ["93.184.216.34"];
 
+function contentClient(read: (offset: number) => Record<string, unknown>, offsets: number[] = []): McpClient {
+  return {
+    listTools: async () => tools,
+    callTool: async (name, args) => {
+      if (name === "url_convert") return { structuredContent: { uri: "superhuman://docs/test-doc" } };
+      if (name === "document_outline") {
+        return {
+          structuredContent: {
+            pages: [{ pageId: "page-1", title: "Introduction", pageUri: "pages/page-1", parentPageUri: null }],
+            pagination: { hasMore: false, totalPages: 1 },
+          },
+        };
+      }
+      if (name === "page_describe") return { structuredContent: {} };
+      if (name === "content_read") {
+        const offset = Number(args.markdownBlockOffset);
+        offsets.push(offset);
+        return { structuredContent: read(offset) };
+      }
+      throw new Error(`Unexpected tool ${name}`);
+    },
+    close: async () => undefined,
+  };
+}
+
+test("accepts identical nonempty markdown batches at distinct offsets until exhaustion", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-repeat-"));
+  const offsets: number[] = [];
+  const repeated = "# Introduction\n\nA repeated block.\n\nShared paragraph.";
+  try {
+    const result = await archive({
+      cwd: root,
+      client: contentClient((offset) => (offset < 200 ? { content: repeated, tables: [] } : { content: "", tables: [] }), offsets),
+      now: new Date("2026-07-28T15:26:00.000Z"),
+    });
+    assert.deepEqual(offsets, [0, 100, 200]);
+    assert.deepEqual({ pages: result.pages, tables: result.tables, assets: result.assets }, { pages: 1, tables: 0, assets: 0 });
+    await validateExistingSnapshot(result.snapshot);
+    const markdown = await readFile(join(result.snapshot, "pages/introduction-page-1.md"), "utf8");
+    assert.equal(markdown.match(/A repeated block\./g)?.length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects content pagination when exposed continuation evidence does not advance", async () => {
+  const root = await mkdtemp(join(tmpdir(), "math4wisdom-stall-"));
+  try {
+    await assert.rejects(
+      () => archive({
+        cwd: root,
+        client: contentClient(() => ({ content: "Block.", nextOffset: 0, tables: [] })),
+        now: new Date("2026-07-28T15:27:00.000Z"),
+      }),
+      /did not advance markdown pagination/,
+    );
+    const tokens = ["page-2", "page-2"];
+    let calls = 0;
+    await assert.rejects(
+      () => archive({
+        cwd: root,
+        client: contentClient(() => ({ content: "Block.", nextCursor: tokens[Math.min(calls++, tokens.length - 1)], tables: [] })),
+        now: new Date("2026-07-28T15:28:00.000Z"),
+      }),
+      /did not advance markdown pagination/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("creates a validated snapshot from read-only MCP responses", async () => {
   const root = await mkdtemp(join(tmpdir(), "math4wisdom-archive-"));
   const originalFetch = globalThis.fetch;

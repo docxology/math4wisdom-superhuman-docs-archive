@@ -141,6 +141,53 @@ async function readDocumentOutline(transcript: Transcript, plan: ToolPlan, docum
   } while (true);
 }
 
+const NEXT_OFFSET_KEYS = ["nextOffset", "nextMarkdownBlockOffset", "nextBlockOffset", "nextPageOffset", "nextPage"];
+const CURRENT_OFFSET_KEYS = ["offset", "markdownBlockOffset", "blockOffset", "pageOffset"];
+const CONTINUATION_KEYS = ["nextCursor", "nextPageCursor", "nextPageToken", "nextContinuationToken", "continuationToken", "continuationCursor", "continuation", "cursor"];
+
+/**
+ * Explicit continuation evidence from a content_read response, when the API exposes it.
+ * The current endpoint returns none and is paginated only by the client's advancing offset,
+ * so repeated block text alone is not evidence of a stall.
+ */
+function paginationEvidence(value: Record<string, unknown>): { nextOffset?: number; currentOffset?: number; continuation?: string } {
+  const pagination = isObject(value.pagination) ? value.pagination : undefined;
+  const containers = pagination ? [value, pagination] : [value];
+  let nextOffset: number | undefined;
+  let continuation: string | undefined;
+  for (const container of containers) {
+    if (nextOffset === undefined) {
+      for (const key of NEXT_OFFSET_KEYS) {
+        const candidate = container[key];
+        if (typeof candidate === "number" && Number.isFinite(candidate)) {
+          nextOffset = candidate;
+          break;
+        }
+      }
+    }
+    if (continuation === undefined) {
+      for (const key of CONTINUATION_KEYS) {
+        const candidate = stringValue(container[key]);
+        if (candidate) {
+          continuation = candidate;
+          break;
+        }
+      }
+    }
+  }
+  let currentOffset: number | undefined;
+  if (pagination) {
+    for (const key of CURRENT_OFFSET_KEYS) {
+      const candidate = pagination[key];
+      if (typeof candidate === "number" && Number.isFinite(candidate)) {
+        currentOffset = candidate;
+        break;
+      }
+    }
+  }
+  return { nextOffset, currentOffset, continuation };
+}
+
 async function readPageContent(
   transcript: Transcript,
   plan: ToolPlan,
@@ -149,7 +196,8 @@ async function readPageContent(
   const chunks: string[] = [];
   const responses: unknown[] = [];
   const tables: Record<string, unknown>[] = [];
-  const seenChunks = new Set<string>();
+  const seenContinuations = new Set<string>();
+  const seenPaginationOffsets = new Set<number>();
   const blockLimit = 100;
   for (let offset = 0; offset <= MAX_TOOL_CALLS * blockLimit; offset += blockLimit) {
     const value = await transcript.call(`content-${slug(pageUri)}-${offset}`, plan.contentRead, {
@@ -166,8 +214,22 @@ async function readPageContent(
     }
     const chunk = contentText(value);
     if (!chunk.trim()) return { markdown: chunks.join("\n\n").trim(), responses, tables };
-    if (seenChunks.has(chunk)) throw new Error(`content_read did not advance markdown pagination for ${pageUri}.`);
-    seenChunks.add(chunk);
+    const evidence = paginationEvidence(value);
+    if (evidence.nextOffset !== undefined && evidence.nextOffset <= offset) {
+      throw new Error(`content_read did not advance markdown pagination for ${pageUri}.`);
+    }
+    if (evidence.currentOffset !== undefined) {
+      if (seenPaginationOffsets.has(evidence.currentOffset)) {
+        throw new Error(`content_read did not advance markdown pagination for ${pageUri}.`);
+      }
+      seenPaginationOffsets.add(evidence.currentOffset);
+    }
+    if (evidence.continuation !== undefined) {
+      if (seenContinuations.has(evidence.continuation)) {
+        throw new Error(`content_read did not advance markdown pagination for ${pageUri}.`);
+      }
+      seenContinuations.add(evidence.continuation);
+    }
     chunks.push(chunk);
   }
   throw new Error(`content_read exceeded the page-content pagination limit for ${pageUri}.`);
