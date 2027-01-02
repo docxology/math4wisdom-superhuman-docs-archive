@@ -8,6 +8,8 @@ All notable changes to `math4wisdom-superhuman-docs-archive` are documented here
 
 ### Fixed
 
+- Reject stale manuscript renders when the configuration or bibliography changes.
+
 - Snapshot validation rejects missing inventory checksums and duplicate file index entries.
 - The rendered-image command runs from directories with spaces and through symlinks.
 - CodeMeta and citation metadata declare the MIT license recorded in `LICENSE`.
