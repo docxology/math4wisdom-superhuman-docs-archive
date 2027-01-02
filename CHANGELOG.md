@@ -9,6 +9,7 @@ All notable changes to `math4wisdom-superhuman-docs-archive` are documented here
 ### Fixed
 
 - Reject stale manuscript renders when the configuration or bibliography changes.
+- Report malformed render manifests and missing source or output digest maps.
 
 - Snapshot validation rejects missing inventory checksums and duplicate file index entries.
 - The rendered-image command runs from directories with spaces and through symlinks.
